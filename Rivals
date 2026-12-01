@@ -505,7 +505,7 @@ do
 	local tbl12 = {Enabled = false}
 	tbl12.Conn = nil
 	tbl12.FireRate = 0.0005
-	tbl12.WeaponSlot = "Melee"
+	tbl12.WeaponSlot = "Primary"
 	tbl12.LastFire = 0
 
 	tbl13 = {
@@ -8161,7 +8161,7 @@ run(function()
     local function requestRefresh()
         if queued or not RankSpoofer.Enabled then return end
         queued=true
-        task.defer(function()queued=false;if RankSpoofer.Enabled then apply()end end)
+        task.delay(0.25, function()queued=false;if RankSpoofer.Enabled then apply()end end)
     end
     function exportedApi.SetRankSpoof(enabled,rank,placement)
         for _,connection in ipairs(rankConnections)do connection:Disconnect()end
@@ -8413,6 +8413,12 @@ run(function()
     end
 
     local function replaceNames(text)
+        if #tokens == 0 or text == "" then return text end
+        local anyMatch = false
+        for _, token in ipairs(tokens) do
+            if text:find(token[1], 1, true) then anyMatch = true; break end
+        end
+        if not anyMatch then return text end
         local result, cursor = {}, 1
         while cursor <= #text do
             local matched = false
@@ -8435,6 +8441,9 @@ run(function()
     end
 
     local function pictureFor(image)
+        if image == "" or (not image:find("UserId", 1, true) and not image:find("userid", 1, true) and not image:find("rbxthumb://", 1, true)) then
+            return image
+        end
         local id = tonumber(image:match("[Uu]ser[Ii]d=(%d+)"))
         for player, record in pairs(records) do
             if record.Picture and record.SourceUserId then
@@ -8453,8 +8462,17 @@ run(function()
         return image
     end
 
+    local ownGuiNames = { Paw=true, Dark_CoreAssetCache=true, Dark_AnimatedCrosshair=true, NoksFOVCircle=true, Dark_EnemyWeaponsPanel=true, Dark_KatanaWarning=true }
+    local function isOwnGuiObject(object)
+        local cur = object
+        while cur and cur ~= game do
+            if ownGuiNames[cur.Name] then return true end
+            cur = cur.Parent
+        end
+        return false
+    end
     local function applyObject(object)
-        if not alive or refreshing then return end
+        if not alive or refreshing or isOwnGuiObject(object) then return end
         local property = (object:IsA("TextLabel") or object:IsA("TextButton")) and "Text"
             or (object:IsA("ImageLabel") or object:IsA("ImageButton")) and "Image"
         if not property then return end
@@ -8493,27 +8511,40 @@ run(function()
         if presentationSurfaceNames[object.Name] then presentationSurfaces[object] = true end
     end
 
+    local scanGeneration = 0
     local function scan()
-        -- UI identity spoofing only needs UI trees. Scanning all of Workspace here
-        -- caused large, unpredictable frame spikes on maps with many descendants.
+        scanGeneration += 1
+        local gen = scanGeneration
         local roots = {game:GetService("CoreGui")}
         local playerGui = ownPlayer:FindFirstChildOfClass("PlayerGui")
         if playerGui then table.insert(roots, playerGui) end
 
         for _, root in ipairs(roots) do
-            if root then
-                if not rootConnections[root] then
-                    rootConnections[root] = root.DescendantAdded:Connect(function(object)
-                        rememberPresentationSurface(object)
-                        if next(records) then task.defer(applyObject, object) end
-                    end)
-                end
-                for _, object in ipairs(root:GetDescendants()) do
+            if root and not rootConnections[root] then
+                rootConnections[root] = root.DescendantAdded:Connect(function(object)
+                    if isOwnGuiObject(object) then return end
                     rememberPresentationSurface(object)
-                    applyObject(object)
-                end
+                    if next(records) then task.defer(applyObject, object) end
+                end)
             end
         end
+        task.spawn(function()
+            local processed = 0
+            for _, root in ipairs(roots) do
+                if not alive or scanGeneration ~= gen or not next(records) then return end
+                if root then
+                    for _, object in ipairs(root:GetDescendants()) do
+                        if not alive or scanGeneration ~= gen or not next(records) then return end
+                        if not isOwnGuiObject(object) then
+                            rememberPresentationSurface(object)
+                            applyObject(object)
+                        end
+                        processed += 1
+                        if processed % 150 == 0 then task.wait() end
+                    end
+                end
+            end
+        end)
 
         -- Still catch newly-created world-space nameplates without doing a full
         -- Workspace:GetDescendants() pass.
@@ -9916,7 +9947,7 @@ do
 	getgenv().Config = {
 		Enabled = false,
 		FireRate = 0.0005,
-		WeaponSlot = "Melee"
+		WeaponSlot = "Primary"
 	}
 
 	local slots = {
@@ -9925,8 +9956,17 @@ do
 		Melee = 3
 	}
 
+	local roundStartTime = 0
+	lplr.CharacterAdded:Connect(function()
+		roundStartTime = tick()
+	end)
+
+	local function isRoundReady()
+		return (tick() - roundStartTime) >= 3
+	end
+
 	local function getSlotNumber()
-		return slots[getgenv().Config.WeaponSlot] or 3
+		return slots[getgenv().Config.WeaponSlot] or 1
 	end
 
 	task.spawn(function()
@@ -9935,7 +9975,7 @@ do
 			task.wait(0.1)
 			localFighter = FighterController.LocalFighter
 		end
-		if getgenv().Config.Enabled then
+		if getgenv().Config.Enabled and isRoundReady() then
 			pcall(function()
 				localFighter:EquipItem(getSlotNumber())
 			end)
@@ -9944,8 +9984,8 @@ do
 
 	task.spawn(function()
 		while true do
-			task.wait(1)
-			if not getgenv().Config.Enabled then continue end
+			task.wait(0.5)
+			if not getgenv().Config.Enabled or not isRoundReady() then continue end
 			local localFighter = FighterController.LocalFighter
 			if localFighter then
 				pcall(function()
@@ -10046,7 +10086,7 @@ do
 
 	runS.Heartbeat:Connect(function()
 		updateDeflection()
-		if not getgenv().Config.Enabled then return end
+		if not getgenv().Config.Enabled or not isRoundReady() then return end
 		local targetPlayer, targetRoot, targetHead = getClosestTarget()
 		local desyncCF = nil
 
@@ -11374,8 +11414,8 @@ do
 
 	task.spawn(function()
 		while true do
-			pcall(func35)
-			pcall(func36)
+			if tbl27.WeaponLatexEnabled then pcall(func35) end
+			if tbl27.ArmLatexEnabled then pcall(func36) end
 			task.wait(0.5)
 		end
 	end)
@@ -11412,7 +11452,7 @@ do
 	DescendantAdded:Connect(func38)
 	task.spawn(function()
 		while true do
-			pcall(applyBloomSettings)
+			if tbl27.BloomEnabled then pcall(applyBloomSettings) end
 			task.wait(2)
 		end
 	end)
@@ -11847,8 +11887,35 @@ do
 		end
 	end)
 	local taskRef1
+	local espWasActive = false
 	espPipelineConn, taskRef1 =
 		RunService.RenderStepped:Connect(function(_)
+			local espActive = EspSettings.EspBoxes or EspSettings.EspFilledBoxes or EspSettings.EspLines
+				or EspSettings.EspHealth or EspSettings.EspNames or EspSettings.EspDistance
+				or EspSettings.EspChams or EspSettings.EspSkeleton or EspSettings.EspGlowChams
+				or EspSettings.EspEnemyWeapons or EspSettings.ArrowESP or (EspSettings.HeadScale > 1)
+			if not espActive then
+				if espWasActive then
+					espWasActive = false
+					for _, v19 in pairs(EspRegistry) do
+						v19.Box.Visible = false
+						v19.FilledBox.Visible = false
+						v19.Tracer.Visible = false
+						v19.HealthBar.Visible = false
+						v19.Tag.Visible = false
+						v19.DistTag.Visible = false
+						v19.WeaponTag.Visible = false
+						if v19.CurrentCham then v19.CurrentCham.Enabled = false end
+						if v19.CurrentGlowCham then v19.CurrentGlowCham.Enabled = false end
+					end
+					for _, lines in pairs(SkeletonCache) do
+						for _, ln in ipairs(lines) do ln.Visible = false end
+					end
+					for _, arr in ipairs(EspSettings._arrows) do arr.Visible = false end
+				end
+				return
+			end
+			espWasActive = true
 			local color = Color3.fromHSV(tick() % 5 / 5, 1, 1)
 			local v1 =
 				EspSettings.EspColorMode == "Rainbow" and color
@@ -13202,7 +13269,7 @@ do
 	getgenvRef3().Dark_V12Cleanup = Dark_V12Cleanup
 	Window = Library:CreateWindow(
 		{
-			Title = "Dark Rivals V5",
+			Title = "Dark Rivals V6",
 			Footer = "by Cryovex | Executions: " .. v3,
 			NotifySide = "Right",
 			ShowCustomCursor = true
@@ -13359,7 +13426,7 @@ do
 		"RagebotWeaponSlot",
 		{
 			Values = {"Primary", "Secondary", "Melee"},
-			Default = "Melee",
+			Default = "Primary",
 			Multi = false,
 			Text = "Weapon Slot",
 			Callback = function(value)
@@ -15906,6 +15973,10 @@ do
 		local now = os.clock()
 
 		local function updateCircle(circle, config, diameter, visible)
+			if not visible then
+				if circle.Visible then circle.Visible = false end
+				return
+			end
 			local border = circle:FindFirstChild("Border")
 			local fillGradient = circle:FindFirstChild("FillGradient")
 			local borderGradient = border and border:FindFirstChild("BorderGradient")
@@ -15952,11 +16023,7 @@ do
 	local AimbotInstance = AimbotEngine.new(AimbotConfig)
 	local IOInstance = IOHandler.new()
 
-	local FOVAnimationConnection = Services.RunService.RenderStepped:Connect(function()
-		if IOInstance and IOInstance.FOVGui then
-			IOInstance:UpdateFOVCircles()
-		end
-	end)
+	local FOVAnimationConnection = nil
 
 	local SilentAimPlayers = Services.Players
 	local SilentAimUtility = require(Services.ReplicatedStorage.Modules.Utility)
@@ -16797,4 +16864,4 @@ SaveManager:SetIgnoreIndexes({"MenuKeybind"})
 ThemeManager:SetFolder("DarkRivals")
 SaveManager:SetFolder("DarkRivals/configs")
 -- MajesticLib Config/Keybind/Setting systems initialized in CreateWindow
-Library:Notify({Title = "Dark Rivals V5", Description = "Loaded | Execution #" .. v3, Time = 5})
+Library:Notify({Title = "Dark Rivals V6", Description = "Loaded | Execution #" .. v3, Time = 5})
