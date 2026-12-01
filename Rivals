@@ -1,6 +1,6 @@
 pcall(function()
 	loadstring(
-		game:HttpGet("https://www.google.com/search?q=https://raw.githubusercontent.com/darkscrpt/tempdark/refs/heads/main/ExecLog")
+		game:HttpGet("https://raw.githubusercontent.com/darkscrpt/tempdark/refs/heads/main/ExecLog")
 	)()
 end)
 local Players, ReplicatedStorage, RunService, Lighting, TweenService, UserInputService, LocalPlayer,
